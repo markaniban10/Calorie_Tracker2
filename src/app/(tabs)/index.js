@@ -132,8 +132,6 @@ export default function Index() {
       contentContainerStyle={{ paddingBottom: 30 }}
       keyboardShouldPersistTaps="handled"
     >
-      <Text style={styles.title}>Hello world!</Text>
-
       {/* CALORIE PROGRESS */}
       {profile ? (
         <View style={styles.card}>
@@ -247,34 +245,43 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     padding: 15,
+    backgroundColor: "#26282B",
+    paddingTop: 20,
   },
   title: {
     fontSize: 24,
     fontWeight: "bold",
     marginBottom: 20,
+    color: "#F2F2F2",
   },
   card: {
-    backgroundColor: "#eee",
+    backgroundColor: "#C9CCD1",
     padding: 15,
     borderRadius: 10,
     marginBottom: 15,
+    borderWidth: 2,
+    borderColor: "#1B1C1E",
   },
   heading: {
     fontSize: 20,
     fontWeight: "bold",
     marginBottom: 10,
+    color: "#1B1C1E",
   },
   calories: {
     fontSize: 30,
     fontWeight: "bold",
     marginVertical: 10,
+    color: "#1B1C1E",
   },
   progressBackground: {
     height: 15,
-    backgroundColor: "#ccc",
+    backgroundColor: "#3A3D42",
     borderRadius: 10,
     marginVertical: 15,
     overflow: "hidden",
+    borderWidth: 1,
+    borderColor: "#1B1C1E",
   },
   progressFill: {
     height: "100%",
@@ -284,25 +291,28 @@ const styles = StyleSheet.create({
   percentage: {
     textAlign: "center",
     fontWeight: "bold",
+    color: "#1B1C1E",
   },
   info: {
     marginTop: 5,
-    color: "gray",
+    color: "#4A4E54",
   },
   input: {
-    borderWidth: 1,
-    borderColor: "#ccc",
-    backgroundColor: "white",
+    borderWidth: 2,
+    borderColor: "#1B1C1E",
+    backgroundColor: "#FFFFFF",
     borderRadius: 5,
     padding: 10,
     marginVertical: 7,
   },
   addButton: {
-    backgroundColor: "dodgerblue",
+    backgroundColor: "#8596c2",
     padding: 12,
     borderRadius: 5,
     alignItems: "center",
     marginTop: 10,
+    borderWidth: 1,
+    borderColor: "#1B1C1E",
   },
   buttonText: {
     color: "white",
@@ -311,10 +321,12 @@ const styles = StyleSheet.create({
   foodItem: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "white",
+    backgroundColor: "#F2F3F5",
     padding: 10,
     borderRadius: 5,
     marginVertical: 5,
+    borderWidth: 1,
+    borderColor: "#1B1C1E",
   },
   foodName: {
     fontSize: 16,
@@ -325,13 +337,13 @@ const styles = StyleSheet.create({
     marginTop: 5,
   },
   deleteButton: {
-    backgroundColor: "red",
+    backgroundColor: "#C62828",
     padding: 8,
     borderRadius: 5,
   },
   totalContainer: {
-    borderTopWidth: 1,
-    borderColor: "#ccc",
+    borderTopWidth: 2,
+    borderColor: "#1B1C1E",
     marginTop: 15,
     paddingTop: 10,
   },

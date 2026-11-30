@@ -140,7 +140,7 @@ export default function Profile() {
           onPress={() => router.push("../settings")}
           style={styles.backPressable}
         >
-          <Text style={styles.backText}>‹ Back</Text>
+          <Text style={styles.backText}>Back</Text>
         </Pressable>
       </View>
 
@@ -398,7 +398,7 @@ export default function Profile() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#F5F6F8",
+    backgroundColor: "#26282B",
   },
   backButton: {
     paddingHorizontal: 18,
@@ -406,11 +406,13 @@ const styles = StyleSheet.create({
     paddingBottom: 5,
   },
   backPressable: {
-    backgroundColor: "#2684FF",
+    backgroundColor: "#3A3D42",
     alignSelf: "flex-start",
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: 9,
+    borderWidth: 1,
+    borderColor: "#6B6F76",
   },
   backText: {
     color: "#FFFFFF",
@@ -427,49 +429,51 @@ const styles = StyleSheet.create({
   header: {
     fontSize: 27,
     fontWeight: "bold",
-    color: "#222222",
+    color: "#F2F2F2",
     marginTop: 15,
   },
   subtitle: {
     fontSize: 14,
-    color: "#888888",
+    color: "#A5A9AF",
     marginTop: 6,
     marginBottom: 20,
   },
   parentCard: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: "#C9CCD1",
     padding: 10,
     borderRadius: 14,
     marginVertical: 9,
     elevation: 2,
+    borderWidth: 2,
+    borderColor: "#1B1C1E",
   },
   childCard: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: "#C9CCD1",
     padding: 10,
     borderRadius: 12,
   },
   title: {
     fontSize: 19,
     fontWeight: "bold",
-    color: "#222222",
+    color: "#1B1C1E",
     marginBottom: 5,
   },
   description: {
     fontSize: 13,
-    color: "#888888",
+    color: "#4A4E54",
     marginBottom: 15,
   },
   label: {
     fontSize: 14,
     fontWeight: "600",
-    color: "#444444",
+    color: "#1B1C1E",
     marginTop: 12,
     marginBottom: 6,
   },
   input: {
-    backgroundColor: "#F7F8FA",
+    backgroundColor: "#FFFFFF",
     borderWidth: 1,
-    borderColor: "#E2E5E9",
+    borderColor: "#1B1C1E",
     borderRadius: 10,
     paddingHorizontal: 13,
     paddingVertical: 12,
@@ -478,41 +482,44 @@ const styles = StyleSheet.create({
     marginBottom: 5,
   },
   innerButton: {
-    backgroundColor: "#F7F8FA",
+    backgroundColor: "#8596c2",
     borderWidth: 1,
-    borderColor: "#E5E7EB",
+    borderColor: "#1B1C1E",
     padding: 13,
     marginVertical: 5,
     borderRadius: 10,
+    elevation: 3,
   },
   innerButtonSelected: {
-    backgroundColor: "#E8F2FF",
-    borderColor: "#2684FF",
-    borderWidth: 1.5,
+    backgroundColor: "#DCEBFF",
+    borderColor: "dodgerblue",
+    borderWidth: 2,
   },
   optionText: {
     fontSize: 16,
     fontWeight: "600",
-    color: "#333333",
+    color: "#1B1C1E",
   },
   optionDescription: {
     fontSize: 13,
-    color: "#888888",
+    color: "#4A4E54",
     marginTop: 4,
   },
   selectedLabel: {
     fontSize: 12,
-    color: "#2684FF",
+    color: "#0B5ED7",
     fontWeight: "600",
     marginTop: 9,
   },
   saveButton: {
-    backgroundColor: "#2684FF",
+    backgroundColor: "#3A3D42",
     padding: 16,
     borderRadius: 11,
     marginVertical: 15,
     alignItems: "center",
     elevation: 2,
+    borderWidth: 1,
+    borderColor: "#6B6F76",
   },
   saveText: {
     color: "#FFFFFF",

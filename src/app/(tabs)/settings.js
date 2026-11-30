@@ -6,27 +6,8 @@ export default function Settings() {
 
   return (
     <View style={styles.container}>
-      <Text style={styles.title}>Settings</Text>
-      <Text style={styles.subtitle}>
-        Manage your account and app preferences.
-      </Text>
-
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>GENERAL</Text>
-
-        <Pressable
-          style={styles.button}
-          onPress={() => router.push("/otherScreen/accounts")}
-        >
-          <View style={styles.iconBox}>
-            <Text style={styles.icon}>👤</Text>
-          </View>
-          <View style={styles.buttonContent}>
-            <Text style={styles.buttonTitle}>Account</Text>
-            <Text style={styles.description}>Manage your account</Text>
-          </View>
-          <Text style={styles.arrow}>›</Text>
-        </Pressable>
 
         <Pressable
           style={styles.button}
@@ -79,18 +60,18 @@ export default function Settings() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#F8F9FA",
+    backgroundColor: "#26282B",
     paddingHorizontal: 22,
     paddingTop: 60,
   },
   title: {
     fontSize: 30,
     fontWeight: "bold",
-    color: "#222",
+    color: "#F2F2F2",
   },
   subtitle: {
     fontSize: 14,
-    color: "#888",
+    color: "#A5A9AF",
     marginTop: 6,
     marginBottom: 35,
   },
@@ -100,26 +81,30 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 12,
     fontWeight: "bold",
-    color: "#999",
+    color: "#8A8E94",
     letterSpacing: 1.5,
     marginBottom: 12,
   },
   button: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#FFFFFF",
+    backgroundColor: "#C9CCD1",
     padding: 15,
     borderRadius: 14,
     marginBottom: 12,
     elevation: 2,
+    borderWidth: 2,
+    borderColor: "#1B1C1E",
   },
   iconBox: {
     width: 43,
     height: 43,
     borderRadius: 12,
-    backgroundColor: "#FFF4D6",
+    backgroundColor: "#F2F3F5",
     alignItems: "center",
     justifyContent: "center",
+    borderWidth: 1,
+    borderColor: "#1B1C1E",
   },
   icon: {
     fontSize: 20,
@@ -131,21 +116,21 @@ const styles = StyleSheet.create({
   buttonTitle: {
     fontSize: 16,
     fontWeight: "600",
-    color: "#222",
+    color: "#1B1C1E",
   },
   description: {
     fontSize: 12,
-    color: "#999",
+    color: "#4A4E54",
     marginTop: 4,
   },
   arrow: {
     fontSize: 27,
-    color: "#AAA",
+    color: "#4A4E54",
     marginLeft: 8,
   },
   footer: {
     textAlign: "center",
-    color: "#BBB",
+    color: "#6B6F76",
     fontSize: 11,
     fontWeight: "bold",
     letterSpacing: 2,
