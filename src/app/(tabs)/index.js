@@ -138,7 +138,6 @@ export default function Index() {
           <Text style={styles.heading}>Daily Calorie Goal</Text>
 
           <Text style={styles.calories}>{calorieGoal} kcal</Text>
-
           <Text>Consumed: {consumedCalories} kcal</Text>
 
           <Text>Remaining: {remainingCalories} kcal</Text>
@@ -171,11 +170,13 @@ export default function Index() {
       )}
 
       {/* LOG CALORIE INTAKES */}
+
       <View style={styles.card}>
         <Text style={styles.heading}>Log Calorie Intakes</Text>
 
         <Text>Enter the food you have eaten.</Text>
 
+        {/* FOOD NAME */}
         <TextInput
           placeholder="Food name (e.g. Chicken breast)"
           style={styles.input}
@@ -183,6 +184,7 @@ export default function Index() {
           onChangeText={setFoodName}
         />
 
+        {/* grams */}
         <TextInput
           placeholder="Amount in grams (e.g. 100)"
           style={styles.input}
@@ -191,6 +193,7 @@ export default function Index() {
           onChangeText={setGrams}
         />
 
+        {/* calories */}
         <TextInput
           placeholder="Calories (e.g. 165)"
           style={styles.input}
