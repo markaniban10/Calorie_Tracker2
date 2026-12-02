@@ -9,53 +9,128 @@ import {
 } from "react-native";
 
 import { useEffect, useState } from "react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { supabase } from "../../lib/supabase";
 
 export default function Index() {
   const [profile, setProfile] = useState(null);
   const [foodLogs, setFoodLogs] = useState([]);
 
-  // Food input states
   const [foodName, setFoodName] = useState("");
   const [grams, setGrams] = useState("");
   const [calories, setCalories] = useState("");
 
-  // Get today's local date
   const today = new Date();
   const todayKey = `${today.getFullYear()}-${String(
     today.getMonth() + 1,
   ).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
 
-  // Load saved data
+  // READ - LOAD DATA FROM SUPABASE
+  // Gets the logged-in user's profile and today's food records.
+  // select() retrieves the data, while eq() filters it to the correct user and date.
   useEffect(() => {
+    let userId;
+
+    const loadData = async () => {
+      try {
+        const {
+          data: { user },
+          error: userError,
+        } = await supabase.auth.getUser();
+
+        if (userError || !user) return;
+
+        userId = user.id;
+
+        const [profileResult, foodResult] = await Promise.all([
+          // READ - Get the user's profile from the profiles table.
+          supabase
+            .from("profiles")
+            .select("*")
+            .eq("user_id", userId)
+            .maybeSingle(),
+
+          // READ - Get today's food records from the food_logs table.
+          supabase
+            .from("food_logs")
+            .select("*")
+            .eq("user_id", userId)
+            .eq("log_date", todayKey)
+            .order("created_at", { ascending: true }),
+        ]);
+
+        if (profileResult.error) throw profileResult.error;
+        if (foodResult.error) throw foodResult.error;
+
+        if (profileResult.data) {
+          const data = profileResult.data;
+
+          setProfile({
+            gender: data.gender,
+            age: data.age,
+            height: data.height,
+            weight: data.weight,
+            activityLevel: data.activity_level,
+            fitnessGoal: data.fitness_goal,
+            weightProgress: data.weight_progress,
+            bmr: data.bmr,
+            tdee: data.tdee,
+            calorieGoal: data.calorie_goal,
+          });
+        } else {
+          setProfile(null);
+        }
+
+        // Stores the retrieved food records in the app's state.
+        setFoodLogs(foodResult.data || []);
+      } catch (error) {
+        console.log("Error loading data:", error.message);
+      }
+    };
+
     loadData();
-  }, []);
 
-  const loadData = async () => {
-    try {
-      const savedProfile = await AsyncStorage.getItem("userProfile");
-      const savedLogs = await AsyncStorage.getItem(`foodLogs-${todayKey}`);
+    // REALTIME - AUTOMATIC DATABASE SYNCHRONIZATION
+    // Listens for changes in food_logs and profiles.
+    // Whenever a record changes, loadData() runs again to refresh the screen.
+    const channel = supabase.channel("today-screen-changes");
 
-      if (savedProfile) {
-        setProfile(JSON.parse(savedProfile));
-      }
+    channel.on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "food_logs",
+      },
+      () => loadData(),
+    );
 
-      if (savedLogs) {
-        setFoodLogs(JSON.parse(savedLogs));
-      }
-    } catch (error) {
-      console.log("Error loading data:", error);
-    }
-  };
+    channel.on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "profiles",
+      },
+      () => loadData(),
+    );
 
-  // Calculate consumed calories
+    // Starts listening after all database listeners are registered.
+    channel.subscribe();
+
+    return () => {
+      // Removes the listener when the screen is closed.
+      supabase.removeChannel(channel);
+    };
+  }, [todayKey]);
+
+  // CALCULATE CONSUMED CALORIES
   const consumedCalories = foodLogs.reduce(
-    (total, food) => total + food.calories,
+    (total, food) => total + Number(food.calories),
     0,
   );
 
-  // Calculate remaining calories
-  const calorieGoal = profile ? profile.calorieGoal : 0;
+  // CALCULATE REMAINING CALORIES
+  const calorieGoal = profile ? Number(profile.calorieGoal) : 0;
 
   const remainingCalories = Math.max(calorieGoal - consumedCalories, 0);
 
@@ -64,7 +139,9 @@ export default function Index() {
   const progress =
     calorieGoal > 0 ? Math.min(consumedCalories / calorieGoal, 1) : 0;
 
-  // Add food
+  // CREATE - ADD FOOD TO SUPABASE
+  // insert() saves a new food record to the food_logs table.
+  // The user ID connects the food record to the logged-in user.
   const addFood = async () => {
     if (!foodName.trim() || !grams || !calories) {
       Alert.alert("Incomplete Information", "Please fill in all fields.");
@@ -84,45 +161,48 @@ export default function Index() {
       return;
     }
 
-    const newFood = {
-      id: Date.now().toString(),
-      name: foodName.trim(),
-      grams: foodGrams,
-      calories: foodCalories,
-    };
-
-    const updatedLogs = [...foodLogs, newFood];
-
     try {
-      await AsyncStorage.setItem(
-        `foodLogs-${todayKey}`,
-        JSON.stringify(updatedLogs),
-      );
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
 
-      setFoodLogs(updatedLogs);
+      if (userError || !user) {
+        Alert.alert("Error", "You must be logged in.");
+        return;
+      }
 
-      // Clear input fields
+      // CREATE - Insert the new food information into the database.
+      const { error } = await supabase.from("food_logs").insert({
+        user_id: user.id,
+        name: foodName.trim(),
+        grams: foodGrams,
+        calories: foodCalories,
+        log_date: todayKey,
+      });
+
+      if (error) throw error;
+
+      // Clears the input fields after successfully saving the food.
       setFoodName("");
       setGrams("");
       setCalories("");
     } catch (error) {
-      Alert.alert("Error", "Unable to save food entry.");
+      console.log("Add food error:", error.message);
+      Alert.alert("Error", error.message);
     }
   };
 
-  // Delete food
+  // DELETE - REMOVE FOOD FROM SUPABASE
+  // delete() removes the selected food record using its ID.
   const deleteFood = async (id) => {
-    const updatedLogs = foodLogs.filter((food) => food.id !== id);
-
     try {
-      await AsyncStorage.setItem(
-        `foodLogs-${todayKey}`,
-        JSON.stringify(updatedLogs),
-      );
+      const { error } = await supabase.from("food_logs").delete().eq("id", id);
 
-      setFoodLogs(updatedLogs);
+      if (error) throw error;
     } catch (error) {
-      Alert.alert("Error", "Unable to delete food entry.");
+      console.log("Delete food error:", error.message);
+      Alert.alert("Error", error.message);
     }
   };
 
@@ -160,9 +240,7 @@ export default function Index() {
           </Text>
 
           <Text style={styles.info}>BMR: {profile.bmr} kcal</Text>
-
           <Text style={styles.info}>TDEE: {profile.tdee} kcal</Text>
-
           <Text style={styles.info}>Goal: {profile.fitnessGoal}</Text>
         </View>
       ) : (
@@ -170,13 +248,11 @@ export default function Index() {
       )}
 
       {/* LOG CALORIE INTAKES */}
-
       <View style={styles.card}>
         <Text style={styles.heading}>Log Calorie Intakes</Text>
 
         <Text>Enter the food you have eaten.</Text>
 
-        {/* FOOD NAME */}
         <TextInput
           placeholder="Food name (e.g. Chicken breast)"
           style={styles.input}
@@ -184,7 +260,6 @@ export default function Index() {
           onChangeText={setFoodName}
         />
 
-        {/* grams */}
         <TextInput
           placeholder="Amount in grams (e.g. 100)"
           style={styles.input}
@@ -193,7 +268,6 @@ export default function Index() {
           onChangeText={setGrams}
         />
 
-        {/* calories */}
         <TextInput
           placeholder="Calories (e.g. 165)"
           style={styles.input}
@@ -214,6 +288,7 @@ export default function Index() {
         {foodLogs.length === 0 ? (
           <Text style={styles.info}>No food entries yet.</Text>
         ) : (
+          // DISPLAY - map() goes through each food record and displays it.
           foodLogs.map((food) => (
             <View key={food.id} style={styles.foodItem}>
               <View style={{ flex: 1 }}>

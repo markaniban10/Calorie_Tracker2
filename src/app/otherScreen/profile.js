@@ -9,8 +9,8 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
-import { useState } from "react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useState, useEffect } from "react";
+import { supabase } from "../../lib/supabase";
 
 export default function Profile() {
   const router = useRouter();
@@ -30,6 +30,48 @@ export default function Profile() {
   // Desired weekly progress
   const [weightProgress, setWeightProgress] = useState("");
 
+  // LOAD PROFILE FROM SUPABASE
+  useEffect(() => {
+    const loadProfile = async () => {
+      try {
+        const {
+          data: { user },
+          error: userError,
+        } = await supabase.auth.getUser();
+
+        if (userError || !user) {
+          console.log("User not found:", userError?.message);
+          return;
+        }
+
+        const { data, error } = await supabase
+          .from("profiles")
+          .select("*")
+          .eq("user_id", user.id)
+          .maybeSingle();
+
+        if (error) throw error;
+
+        if (data) {
+          setGender(data.gender || "");
+          setAge(String(data.age || ""));
+          setHeight(String(data.height || ""));
+          setWeight(String(data.weight || ""));
+
+          setActivityLevel(data.activity_level || "");
+          setFitnessGoal(data.fitness_goal || "");
+          setWeightProgress(data.weight_progress || "");
+        }
+      } catch (error) {
+        console.log("Profile loading error:", error.message);
+        Alert.alert("Error", "Unable to load your saved profile.");
+      }
+    };
+
+    loadProfile();
+  }, []);
+
+  // SAVE PROFILE TO SUPABASE
   const saveProfile = async () => {
     if (
       !gender ||
@@ -52,7 +94,7 @@ export default function Profile() {
       !Number.isFinite(userAge) ||
       !Number.isFinite(userHeight) ||
       !Number.isFinite(userWeight) ||
-      userAge < 10 ||
+      userAge < 18 ||
       userHeight <= 0 ||
       userWeight <= 0
     ) {
@@ -108,27 +150,38 @@ export default function Profile() {
       return;
     }
 
-    // Save profile
-    const profile = {
-      gender,
-      age: userAge,
-      height: userHeight,
-      weight: userWeight,
-      activityLevel,
-      fitnessGoal,
-      weightProgress,
-      bmr: Math.round(bmr),
-      tdee: Math.round(tdee),
-      calorieGoal: Math.round(calorieGoal),
-    };
-
     try {
-      await AsyncStorage.setItem("userProfile", JSON.stringify(profile));
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+
+      if (userError || !user) {
+        Alert.alert("Error", "Please log in again.");
+        return;
+      }
+
+      const { error } = await supabase.from("profiles").upsert({
+        user_id: user.id,
+        gender: gender,
+        age: userAge,
+        height: userHeight,
+        weight: userWeight,
+        activity_level: activityLevel,
+        fitness_goal: fitnessGoal,
+        weight_progress: weightProgress,
+        bmr: Math.round(bmr),
+        tdee: Math.round(tdee),
+        calorie_goal: Math.round(calorieGoal),
+      });
+
+      if (error) throw error;
 
       Alert.alert("Success", "Your profile has been saved!");
 
       router.replace("/");
     } catch (error) {
+      console.log("Profile saving error:", error.message);
       Alert.alert("Error", "Unable to save your profile.");
     }
   };

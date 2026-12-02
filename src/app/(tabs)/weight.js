@@ -8,13 +8,9 @@ import {
   Alert,
 } from "react-native";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { useFocusEffect } from "expo-router";
-import AsyncStorage from "@react-native-async-storage/async-storage";
-
-// Each weight entry is saved under its own key, like "weight-1732950000000"
-const WEIGHT_PREFIX = "weight-";
-const GOAL_KEY = "goalWeight";
+import { supabase } from "../../lib/supabase";
 
 const months = [
   "Jan",
@@ -31,7 +27,15 @@ const months = [
   "Dec",
 ];
 
-// Turns "2026-09-12" into "Sep, 12, 2026"
+const getTodayKey = () => {
+  const today = new Date();
+
+  return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(
+    2,
+    "0",
+  )}-${String(today.getDate()).padStart(2, "0")}`;
+};
+
 const formatDate = (dateKey) => {
   const [year, month, day] = dateKey.split("-");
   return `${months[Number(month) - 1]}, ${Number(day)}, ${year}`;
@@ -42,75 +46,150 @@ export default function Weight() {
   const [weightLogs, setWeightLogs] = useState([]);
   const [goalWeight, setGoalWeight] = useState(null);
 
-  // Input states
   const [weightInput, setWeightInput] = useState("");
   const [goalInput, setGoalInput] = useState("");
-
-  // The id of the entry being edited (null = adding a new one)
   const [editingId, setEditingId] = useState(null);
 
-  // Get today's local date
-  const today = new Date();
-  const todayKey = `${today.getFullYear()}-${String(
-    today.getMonth() + 1,
-  ).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const todayKey = getTodayKey();
 
-  // Reload every time the tab is opened (so profile changes show up)
+  // LOAD DATA FROM SUPABASE
+  const loadData = useCallback(async () => {
+    try {
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+
+      if (userError || !user) return;
+
+      const [profileResult, weightResult, goalResult] = await Promise.all([
+        supabase
+          .from("profiles")
+          .select("*")
+          .eq("user_id", user.id)
+          .maybeSingle(),
+
+        supabase
+          .from("weight_logs")
+          .select("*")
+          .eq("user_id", user.id)
+          .order("log_date", { ascending: false })
+          .order("created_at", { ascending: false }),
+
+        supabase
+          .from("weight_goals")
+          .select("*")
+          .eq("user_id", user.id)
+          .maybeSingle(),
+      ]);
+
+      if (profileResult.error) throw profileResult.error;
+      if (weightResult.error) throw weightResult.error;
+      if (goalResult.error) throw goalResult.error;
+
+      const data = profileResult.data;
+
+      setProfile(
+        data
+          ? {
+              weight: Number(data.weight),
+              height: Number(data.height),
+            }
+          : null,
+      );
+
+      setWeightLogs(
+        (weightResult.data || []).map((log) => ({
+          ...log,
+          weight: Number(log.weight),
+          date: log.log_date,
+        })),
+      );
+
+      setGoalWeight(
+        goalResult.data ? Number(goalResult.data.goal_weight) : null,
+      );
+    } catch (error) {
+      console.log("Error loading weight data:", error.message);
+    }
+  }, []);
+
+  // RELOAD WHEN OPENING THE WEIGHT TAB
   useFocusEffect(
     useCallback(() => {
       loadData();
-    }, []),
+    }, [loadData]),
   );
 
-  // ==================================================
-  // READ (R): get the profile, goal, and all weight entries
-  // ==================================================
-  const loadData = async () => {
-    try {
-      // READ the profile and goal weight
-      const savedProfile = await AsyncStorage.getItem("userProfile");
-      const savedGoal = await AsyncStorage.getItem(GOAL_KEY);
+  // REALTIME DATABASE SYNC
+  useEffect(() => {
+    const channel = supabase.channel("weight-screen-changes");
 
-      // READ every weight entry: find the keys first, then read them all
-      const allKeys = await AsyncStorage.getAllKeys();
-      const weightKeys = allKeys.filter((key) => key.startsWith(WEIGHT_PREFIX));
-      const savedEntries = await AsyncStorage.multiGet(weightKeys);
-      const logs = savedEntries.map(([key, value]) => JSON.parse(value));
+    channel.on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "weight_logs",
+      },
+      () => loadData(),
+    );
 
-      setProfile(savedProfile ? JSON.parse(savedProfile) : null);
-      setWeightLogs(logs);
-      setGoalWeight(savedGoal ? Number(savedGoal) : null);
-    } catch (error) {
-      console.log("Error loading data:", error);
-    }
-  };
+    channel.on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "weight_goals",
+      },
+      () => loadData(),
+    );
 
-  // Newest entry first
-  const sortedLogs = [...weightLogs].sort(
-    (a, b) => Number(b.id) - Number(a.id),
-  );
+    channel.on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "profiles",
+      },
+      () => loadData(),
+    );
 
-  // Current weight = latest log, or the profile weight if nothing is logged
+    channel.subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [loadData]);
+
+  // SORT WEIGHT HISTORY
+  const sortedLogs = [...weightLogs].sort((a, b) => {
+    const dateComparison = b.date.localeCompare(a.date);
+
+    if (dateComparison !== 0) return dateComparison;
+
+    return String(b.created_at).localeCompare(String(a.created_at));
+  });
+
+  // CURRENT AND STARTING WEIGHT
   const currentWeight =
     sortedLogs.length > 0 ? sortedLogs[0].weight : (profile?.weight ?? null);
 
-  // Starting weight = first log, or the profile weight
   const startWeight =
     sortedLogs.length > 0
       ? sortedLogs[sortedLogs.length - 1].weight
       : (profile?.weight ?? null);
 
-  // Total change since the start
   const change =
     currentWeight !== null && startWeight !== null
       ? currentWeight - startWeight
       : 0;
 
-  // BMI needs the height from the profile
+  // BMI CALCULATION
   let bmi = null;
   let bmiCategory = "";
 
-  if (currentWeight !== null && profile?.height) {
+  if (currentWeight !== null && profile?.height > 0) {
     const heightInMeters = profile.height / 100;
     bmi = currentWeight / (heightInMeters * heightInMeters);
 
@@ -120,7 +199,7 @@ export default function Weight() {
     else bmiCategory = "Obese";
   }
 
-  // Distance and progress toward the goal
+  // GOAL PROGRESS
   const toGoal =
     goalWeight !== null && currentWeight !== null
       ? currentWeight - goalWeight
@@ -133,7 +212,6 @@ export default function Weight() {
     const doneSoFar = Math.abs(startWeight - currentWeight);
 
     if (totalNeeded > 0) {
-      // Only count it if moving in the right direction
       const rightDirection =
         (goalWeight < startWeight && currentWeight < startWeight) ||
         (goalWeight > startWeight && currentWeight > startWeight);
@@ -144,7 +222,7 @@ export default function Weight() {
     }
   }
 
-  // Runs when the button under "Log Today's Weight" is pressed
+  // ADD OR UPDATE WEIGHT
   const saveWeight = async () => {
     const newWeight = Number(weightInput);
 
@@ -154,81 +232,90 @@ export default function Weight() {
     }
 
     try {
-      if (editingId) {
-        // ==================================================
-        // UPDATE (U): overwrite the same key with the new weight
-        // ==================================================
-        const oldLog = weightLogs.find((log) => log.id === editingId);
-        const updatedLog = { ...oldLog, weight: newWeight };
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
 
-        await AsyncStorage.setItem(
-          `${WEIGHT_PREFIX}${editingId}`,
-          JSON.stringify(updatedLog),
-        );
-
-        setWeightLogs(
-          weightLogs.map((log) => (log.id === editingId ? updatedLog : log)),
-        );
-        setEditingId(null);
-      } else {
-        // ==================================================
-        // CREATE (C): save a brand new key for this entry
-        // ==================================================
-        const newLog = {
-          id: Date.now().toString(),
-          date: todayKey,
-          weight: newWeight,
-        };
-
-        await AsyncStorage.setItem(
-          `${WEIGHT_PREFIX}${newLog.id}`,
-          JSON.stringify(newLog),
-        );
-
-        setWeightLogs([...weightLogs, newLog]);
+      if (userError || !user) {
+        Alert.alert("Error", "You must be logged in.");
+        return;
       }
 
+      let error;
+
+      if (editingId) {
+        const result = await supabase
+          .from("weight_logs")
+          .update({ weight: newWeight })
+          .eq("id", editingId)
+          .eq("user_id", user.id);
+
+        error = result.error;
+      } else {
+        const result = await supabase.from("weight_logs").insert({
+          user_id: user.id,
+          weight: newWeight,
+          log_date: todayKey,
+        });
+
+        error = result.error;
+      }
+
+      if (error) throw error;
+
       setWeightInput("");
+      setEditingId(null);
+      await loadData();
     } catch (error) {
-      Alert.alert("Error", "Unable to save your weight.");
+      console.log("Save weight error:", error.message);
+      Alert.alert("Error", error.message);
     }
   };
 
-  // Start editing an entry (the Edit button): fills the input, then
-  // saveWeight() does the UPDATE
+  // EDIT WEIGHT
   const startEdit = (log) => {
     setEditingId(log.id);
     setWeightInput(String(log.weight));
   };
 
-  // Cancel editing
+  // CANCEL EDITING
   const cancelEdit = () => {
     setEditingId(null);
     setWeightInput("");
   };
 
-  // ==================================================
-  // DELETE (D): remove one weight entry using removeItem
-  // ==================================================
+  // DELETE WEIGHT
   const deleteWeight = async (id) => {
     try {
-      await AsyncStorage.removeItem(`${WEIGHT_PREFIX}${id}`);
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
 
-      setWeightLogs(weightLogs.filter((log) => log.id !== id));
-
-      // If the deleted entry was being edited, reset the form
-      if (editingId === id) {
-        cancelEdit();
+      if (userError || !user) {
+        Alert.alert("Error", "You must be logged in.");
+        return;
       }
+
+      const { error } = await supabase
+        .from("weight_logs")
+        .delete()
+        .eq("id", id)
+        .eq("user_id", user.id);
+
+      if (error) throw error;
+
+      if (editingId === id) cancelEdit();
+
+      await loadData();
     } catch (error) {
-      Alert.alert("Error", "Unable to delete weight entry.");
+      console.log("Delete weight error:", error.message);
+      Alert.alert("Error", error.message);
     }
   };
 
-  // ==================================================
-  // CREATE (C) + UPDATE (U) for the goal weight:
-  // setItem creates the key the first time and overwrites it after
-  // ==================================================
+  // SAVE OR UPDATE GOAL
   const saveGoal = async () => {
     const newGoal = Number(goalInput);
 
@@ -238,23 +325,61 @@ export default function Weight() {
     }
 
     try {
-      await AsyncStorage.setItem(GOAL_KEY, String(newGoal));
-      setGoalWeight(newGoal);
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+
+      if (userError || !user) {
+        Alert.alert("Error", "You must be logged in.");
+        return;
+      }
+
+      const { error } = await supabase.from("weight_goals").upsert(
+        {
+          user_id: user.id,
+          goal_weight: newGoal,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "user_id" },
+      );
+
+      if (error) throw error;
+
       setGoalInput("");
+      await loadData();
     } catch (error) {
-      Alert.alert("Error", "Unable to save your goal weight.");
+      console.log("Save goal error:", error.message);
+      Alert.alert("Error", error.message);
     }
   };
 
-  // ==================================================
-  // DELETE (D) for the goal weight using removeItem
-  // ==================================================
+  // DELETE GOAL
   const deleteGoal = async () => {
     try {
-      await AsyncStorage.removeItem(GOAL_KEY);
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+
+      if (userError || !user) {
+        Alert.alert("Error", "You must be logged in.");
+        return;
+      }
+
+      const { error } = await supabase
+        .from("weight_goals")
+        .delete()
+        .eq("user_id", user.id);
+
+      if (error) throw error;
+
       setGoalWeight(null);
+      setGoalInput("");
+      await loadData();
     } catch (error) {
-      Alert.alert("Error", "Unable to remove your goal weight.");
+      console.log("Delete goal error:", error.message);
+      Alert.alert("Error", error.message);
     }
   };
 
@@ -264,7 +389,7 @@ export default function Weight() {
       contentContainerStyle={{ paddingBottom: 30 }}
       keyboardShouldPersistTaps="handled"
     >
-      {/* WEIGHT SUMMARY (shows data from READ) */}
+      {/* WEIGHT SUMMARY */}
       {currentWeight !== null ? (
         <View style={styles.card}>
           <Text style={styles.heading}>Current Weight</Text>
@@ -310,7 +435,6 @@ export default function Weight() {
                   }`}
             </Text>
 
-            {/* PROGRESS BAR */}
             <View style={styles.progressBackground}>
               <View
                 style={[styles.progressFill, { width: `${progress * 100}%` }]}
@@ -333,14 +457,12 @@ export default function Weight() {
           onChangeText={setGoalInput}
         />
 
-        {/* CREATE / UPDATE the goal */}
         <Pressable onPress={saveGoal} style={styles.addButton}>
           <Text style={styles.buttonText}>
             {goalWeight !== null ? "Update Goal" : "Save Goal"}
           </Text>
         </Pressable>
 
-        {/* DELETE the goal */}
         {goalWeight !== null && (
           <Pressable onPress={deleteGoal} style={styles.removeGoalButton}>
             <Text style={styles.buttonText}>Remove Goal</Text>
@@ -368,7 +490,6 @@ export default function Weight() {
           onChangeText={setWeightInput}
         />
 
-        {/* CREATE (Add Weight) or UPDATE (Update Weight) */}
         <Pressable onPress={saveWeight} style={styles.addButton}>
           <Text style={styles.buttonText}>
             {editingId ? "Update Weight" : "Add Weight"}
@@ -382,7 +503,7 @@ export default function Weight() {
         )}
       </View>
 
-      {/* WEIGHT HISTORY (shows data from READ) */}
+      {/* WEIGHT HISTORY */}
       <View style={styles.card}>
         <Text style={styles.heading}>Weight History</Text>
 
@@ -393,11 +514,9 @@ export default function Weight() {
             <View key={log.id} style={styles.logItem}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.logWeight}>{log.weight} kg</Text>
-
                 <Text style={styles.info}>{formatDate(log.date)}</Text>
               </View>
 
-              {/* UPDATE: loads this entry into the input */}
               <Pressable
                 onPress={() => startEdit(log)}
                 style={styles.editButton}
@@ -405,7 +524,6 @@ export default function Weight() {
                 <Text style={styles.buttonText}>Edit</Text>
               </Pressable>
 
-              {/* DELETE: removes this entry */}
               <Pressable
                 onPress={() => deleteWeight(log.id)}
                 style={styles.deleteButton}
