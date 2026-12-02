@@ -10,6 +10,7 @@ import {
 } from "react-native";
 import { router, Link } from "expo-router";
 import { supabase } from "../lib/supabase";
+import { migrateGuestDataToAccount } from "../lib/accountMigration";
 
 export default function Register() {
   const [email, setEmail] = useState("");
@@ -35,26 +36,39 @@ export default function Register() {
 
     setLoading(true);
 
-    const { data, error } = await supabase.auth.signUp({
-      email: email.trim(),
-      password,
-    });
+    try {
+      const { data, error } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+      });
 
-    setLoading(false);
+      if (error) throw error;
 
-    if (error) {
+      if (data.session && data.user?.id) {
+        try {
+          await migrateGuestDataToAccount(data.user.id);
+          Alert.alert("Success", "Account created and guest data transferred.");
+        } catch (migrationError) {
+          console.log("Guest migration error:", migrationError.message);
+
+          Alert.alert(
+            "Account Created",
+            "Your account was created, but guest data could not be transferred yet. Your guest data has been kept on this device.",
+          );
+        }
+
+        router.replace("/(tabs)");
+      } else {
+        Alert.alert(
+          "Account Created",
+          "Your account has been created. Log in to finish transferring your guest data.",
+          [{ text: "OK", onPress: () => router.replace("/login") }],
+        );
+      }
+    } catch (error) {
       Alert.alert("Registration Failed", error.message);
-      return;
-    }
-
-    if (data.session) {
-      router.replace("/(tabs)");
-    } else {
-      Alert.alert(
-        "Account Created",
-        "Your account has been created. You can now log in.",
-        [{ text: "OK", onPress: () => router.replace("/login") }],
-      );
+    } finally {
+      setLoading(false);
     }
   };
 

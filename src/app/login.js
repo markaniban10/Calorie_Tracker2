@@ -8,8 +8,12 @@ import {
   Alert,
   ActivityIndicator,
 } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Link, router } from "expo-router";
 import { supabase } from "../lib/supabase";
+import { migrateGuestDataToAccount } from "../lib/accountMigration";
+
+const GUEST_MODE_KEY = "@calorie_tracker_guest_mode";
 
 export default function Login() {
   const [email, setEmail] = useState("");
@@ -24,19 +28,46 @@ export default function Login() {
 
     setLoading(true);
 
-    const { error } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
 
-    setLoading(false);
+      if (error) throw error;
 
-    if (error) {
+      const userId = data.user?.id;
+
+      if (userId) {
+        try {
+          await migrateGuestDataToAccount(userId);
+        } catch (migrationError) {
+          console.log("Guest migration error:", migrationError.message);
+
+          Alert.alert(
+            "Login Successful",
+            "You are signed in, but guest data could not be transferred yet. Your guest data has been kept on this device.",
+          );
+        }
+      }
+
+      await AsyncStorage.removeItem(GUEST_MODE_KEY);
+      router.replace("/(tabs)");
+    } catch (error) {
       Alert.alert("Login Failed", error.message);
-      return;
+    } finally {
+      setLoading(false);
     }
+  };
 
-    router.replace("/(tabs)");
+  const continueAsGuest = async () => {
+    try {
+      await AsyncStorage.setItem(GUEST_MODE_KEY, "true");
+      router.replace("/(tabs)");
+    } catch (error) {
+      console.log("Guest mode error:", error);
+      Alert.alert("Error", "Unable to start guest mode.");
+    }
   };
 
   const resetPassword = async () => {
@@ -45,12 +76,14 @@ export default function Login() {
       return;
     }
 
-    const { error } = await supabase.auth.resetPasswordForEmail(email.trim());
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim());
 
-    if (error) {
-      Alert.alert("Error", error.message);
-    } else {
+      if (error) throw error;
+
       Alert.alert("Success", "Password reset instructions have been sent.");
+    } catch (error) {
+      Alert.alert("Error", error.message);
     }
   };
 
@@ -93,6 +126,10 @@ export default function Login() {
           <Text style={styles.link}>Create an Account</Text>
         </Pressable>
       </Link>
+
+      <Pressable onPress={continueAsGuest}>
+        <Text style={styles.link}>Continue as Guest</Text>
+      </Pressable>
     </View>
   );
 }

@@ -8,9 +8,16 @@ import {
   Alert,
 } from "react-native";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback } from "react";
 import { useFocusEffect } from "expo-router";
 import { supabase } from "../../lib/supabase";
+import {
+  getLocalData,
+  saveLocalData,
+  queueChange,
+  createLocalId,
+} from "../../lib/offlineStorage";
+import { syncUserData } from "../../lib/syncService";
 
 const months = [
   "Jan",
@@ -52,117 +59,66 @@ export default function Weight() {
 
   const todayKey = getTodayKey();
 
-  // LOAD DATA FROM SUPABASE
+  const getUserId = async () => {
+    const { data } = await supabase.auth.getSession();
+    return data?.session?.user?.id || null;
+  };
+
+  // LOAD LOCAL DATA FIRST, THEN SYNC ACCOUNT DATA.
   const loadData = useCallback(async () => {
     try {
-      const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser();
+      const userId = await getUserId();
 
-      if (userError || !user) return;
+      let localData = await getLocalData(userId);
 
-      const [profileResult, weightResult, goalResult] = await Promise.all([
-        supabase
-          .from("profiles")
-          .select("*")
-          .eq("user_id", user.id)
-          .maybeSingle(),
+      const updateScreen = (data) => {
+        const savedProfile = data.profile;
 
-        supabase
-          .from("weight_logs")
-          .select("*")
-          .eq("user_id", user.id)
-          .order("log_date", { ascending: false })
-          .order("created_at", { ascending: false }),
+        setProfile(
+          savedProfile
+            ? {
+                weight: Number(savedProfile.weight),
+                height: Number(savedProfile.height),
+              }
+            : null,
+        );
 
-        supabase
-          .from("weight_goals")
-          .select("*")
-          .eq("user_id", user.id)
-          .maybeSingle(),
-      ]);
+        setWeightLogs(
+          (data.weightLogs || []).map((log) => ({
+            ...log,
+            weight: Number(log.weight),
+            date: log.log_date || log.date,
+          })),
+        );
 
-      if (profileResult.error) throw profileResult.error;
-      if (weightResult.error) throw weightResult.error;
-      if (goalResult.error) throw goalResult.error;
+        setGoalWeight(
+          data.goalWeight !== null && data.goalWeight !== undefined
+            ? Number(data.goalWeight)
+            : null,
+        );
+      };
 
-      const data = profileResult.data;
+      updateScreen(localData);
 
-      setProfile(
-        data
-          ? {
-              weight: Number(data.weight),
-              height: Number(data.height),
-            }
-          : null,
-      );
+      if (userId) {
+        await syncUserData(userId);
 
-      setWeightLogs(
-        (weightResult.data || []).map((log) => ({
-          ...log,
-          weight: Number(log.weight),
-          date: log.log_date,
-        })),
-      );
-
-      setGoalWeight(
-        goalResult.data ? Number(goalResult.data.goal_weight) : null,
-      );
+        localData = await getLocalData(userId);
+        updateScreen(localData);
+      }
     } catch (error) {
       console.log("Error loading weight data:", error.message);
     }
   }, []);
 
-  // RELOAD WHEN OPENING THE WEIGHT TAB
+  // RELOAD WHEN OPENING THE WEIGHT TAB.
   useFocusEffect(
     useCallback(() => {
       loadData();
     }, [loadData]),
   );
 
-  // REALTIME DATABASE SYNC
-  useEffect(() => {
-    const channel = supabase.channel("weight-screen-changes");
-
-    channel.on(
-      "postgres_changes",
-      {
-        event: "*",
-        schema: "public",
-        table: "weight_logs",
-      },
-      () => loadData(),
-    );
-
-    channel.on(
-      "postgres_changes",
-      {
-        event: "*",
-        schema: "public",
-        table: "weight_goals",
-      },
-      () => loadData(),
-    );
-
-    channel.on(
-      "postgres_changes",
-      {
-        event: "*",
-        schema: "public",
-        table: "profiles",
-      },
-      () => loadData(),
-    );
-
-    channel.subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [loadData]);
-
-  // SORT WEIGHT HISTORY
+  // SORT WEIGHT HISTORY.
   const sortedLogs = [...weightLogs].sort((a, b) => {
     const dateComparison = b.date.localeCompare(a.date);
 
@@ -171,7 +127,7 @@ export default function Weight() {
     return String(b.created_at).localeCompare(String(a.created_at));
   });
 
-  // CURRENT AND STARTING WEIGHT
+  // CURRENT AND STARTING WEIGHT.
   const currentWeight =
     sortedLogs.length > 0 ? sortedLogs[0].weight : (profile?.weight ?? null);
 
@@ -185,7 +141,7 @@ export default function Weight() {
       ? currentWeight - startWeight
       : 0;
 
-  // BMI CALCULATION
+  // BMI CALCULATION.
   let bmi = null;
   let bmiCategory = "";
 
@@ -199,7 +155,7 @@ export default function Weight() {
     else bmiCategory = "Obese";
   }
 
-  // GOAL PROGRESS
+  // GOAL PROGRESS.
   const toGoal =
     goalWeight !== null && currentWeight !== null
       ? currentWeight - goalWeight
@@ -222,7 +178,7 @@ export default function Weight() {
     }
   }
 
-  // ADD OR UPDATE WEIGHT
+  // ADD OR UPDATE WEIGHT LOCALLY.
   const saveWeight = async () => {
     const newWeight = Number(weightInput);
 
@@ -232,90 +188,118 @@ export default function Weight() {
     }
 
     try {
-      const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser();
+      const userId = await getUserId();
+      const localData = await getLocalData(userId);
 
-      if (userError || !user) {
-        Alert.alert("Error", "You must be logged in.");
-        return;
-      }
-
-      let error;
+      let updatedLog;
 
       if (editingId) {
-        const result = await supabase
-          .from("weight_logs")
-          .update({ weight: newWeight })
-          .eq("id", editingId)
-          .eq("user_id", user.id);
+        const existingLog = (localData.weightLogs || []).find(
+          (log) => log.id === editingId,
+        );
 
-        error = result.error;
+        if (!existingLog) {
+          Alert.alert("Error", "Weight entry could not be found.");
+          return;
+        }
+
+        updatedLog = {
+          ...existingLog,
+          weight: newWeight,
+        };
       } else {
-        const result = await supabase.from("weight_logs").insert({
-          user_id: user.id,
+        updatedLog = {
+          id: createLocalId(),
+          user_id: userId,
           weight: newWeight,
           log_date: todayKey,
-        });
-
-        error = result.error;
+          created_at: new Date().toISOString(),
+        };
       }
 
-      if (error) throw error;
+      const updatedLogs = editingId
+        ? (localData.weightLogs || []).map((log) =>
+            log.id === editingId ? updatedLog : log,
+          )
+        : [...(localData.weightLogs || []), updatedLog];
+
+      await saveLocalData(userId, {
+        weightLogs: updatedLogs,
+      });
+
+      if (userId) {
+        await queueChange(userId, {
+          table: "weight_logs",
+          action: "upsert",
+          data: updatedLog,
+        });
+
+        syncUserData(userId).then((result) => {
+          if (!result.success) {
+            console.log("Weight sync pending:", result.reason);
+          }
+        });
+      }
 
       setWeightInput("");
       setEditingId(null);
       await loadData();
     } catch (error) {
       console.log("Save weight error:", error.message);
-      Alert.alert("Error", error.message);
+      Alert.alert("Error", "Unable to save weight entry.");
     }
   };
 
-  // EDIT WEIGHT
+  // EDIT WEIGHT.
   const startEdit = (log) => {
     setEditingId(log.id);
     setWeightInput(String(log.weight));
   };
 
-  // CANCEL EDITING
+  // CANCEL EDITING.
   const cancelEdit = () => {
     setEditingId(null);
     setWeightInput("");
   };
 
-  // DELETE WEIGHT
+  // DELETE WEIGHT LOCALLY.
   const deleteWeight = async (id) => {
     try {
-      const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser();
+      const userId = await getUserId();
+      const localData = await getLocalData(userId);
 
-      if (userError || !user) {
-        Alert.alert("Error", "You must be logged in.");
-        return;
+      const updatedLogs = (localData.weightLogs || []).filter(
+        (log) => log.id !== id,
+      );
+
+      await saveLocalData(userId, {
+        weightLogs: updatedLogs,
+      });
+
+      if (userId) {
+        await queueChange(userId, {
+          table: "weight_logs",
+          action: "delete",
+          recordId: id,
+        });
+
+        syncUserData(userId).then((result) => {
+          if (!result.success) {
+            console.log("Weight deletion sync pending:", result.reason);
+          }
+        });
       }
-
-      const { error } = await supabase
-        .from("weight_logs")
-        .delete()
-        .eq("id", id)
-        .eq("user_id", user.id);
-
-      if (error) throw error;
 
       if (editingId === id) cancelEdit();
 
       await loadData();
     } catch (error) {
       console.log("Delete weight error:", error.message);
-      Alert.alert("Error", error.message);
+      Alert.alert("Error", "Unable to delete weight entry.");
     }
   };
 
-  // SAVE OR UPDATE GOAL
+  // SAVE OR UPDATE GOAL LOCALLY.
   const saveGoal = async () => {
     const newGoal = Number(goalInput);
 
@@ -325,61 +309,66 @@ export default function Weight() {
     }
 
     try {
-      const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser();
+      const userId = await getUserId();
+      const goalData = {
+        user_id: userId,
+        goal_weight: newGoal,
+        updated_at: new Date().toISOString(),
+      };
 
-      if (userError || !user) {
-        Alert.alert("Error", "You must be logged in.");
-        return;
+      await saveLocalData(userId, {
+        goalWeight: newGoal,
+      });
+
+      if (userId) {
+        await queueChange(userId, {
+          table: "weight_goals",
+          action: "upsert",
+          data: goalData,
+        });
+
+        syncUserData(userId).then((result) => {
+          if (!result.success) {
+            console.log("Goal sync pending:", result.reason);
+          }
+        });
       }
-
-      const { error } = await supabase.from("weight_goals").upsert(
-        {
-          user_id: user.id,
-          goal_weight: newGoal,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "user_id" },
-      );
-
-      if (error) throw error;
 
       setGoalInput("");
       await loadData();
     } catch (error) {
       console.log("Save goal error:", error.message);
-      Alert.alert("Error", error.message);
+      Alert.alert("Error", "Unable to save goal weight.");
     }
   };
 
-  // DELETE GOAL
+  // DELETE GOAL LOCALLY.
   const deleteGoal = async () => {
     try {
-      const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser();
+      const userId = await getUserId();
 
-      if (userError || !user) {
-        Alert.alert("Error", "You must be logged in.");
-        return;
+      await saveLocalData(userId, {
+        goalWeight: null,
+      });
+
+      if (userId) {
+        await queueChange(userId, {
+          table: "weight_goals",
+          action: "delete",
+        });
+
+        syncUserData(userId).then((result) => {
+          if (!result.success) {
+            console.log("Goal deletion sync pending:", result.reason);
+          }
+        });
       }
 
-      const { error } = await supabase
-        .from("weight_goals")
-        .delete()
-        .eq("user_id", user.id);
-
-      if (error) throw error;
-
-      setGoalWeight(null);
       setGoalInput("");
       await loadData();
     } catch (error) {
       console.log("Delete goal error:", error.message);
-      Alert.alert("Error", error.message);
+      Alert.alert("Error", "Unable to remove goal weight.");
     }
   };
 

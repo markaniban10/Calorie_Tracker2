@@ -8,70 +8,78 @@ import {
   Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
-import { useState, useEffect } from "react";
+import { useRouter, useFocusEffect } from "expo-router";
+import { useState, useCallback } from "react";
 import { supabase } from "../../lib/supabase";
+import {
+  getLocalData,
+  saveLocalData,
+  queueChange,
+} from "../../lib/offlineStorage";
+import { syncUserData } from "../../lib/syncService";
 
 export default function Profile() {
   const router = useRouter();
 
-  // Personal information
   const [gender, setGender] = useState("");
   const [age, setAge] = useState("");
   const [height, setHeight] = useState("");
   const [weight, setWeight] = useState("");
-
-  // Activity level
   const [activityLevel, setActivityLevel] = useState("");
-
-  // Fitness goal
   const [fitnessGoal, setFitnessGoal] = useState("");
-
-  // Desired weekly progress
   const [weightProgress, setWeightProgress] = useState("");
 
-  // LOAD PROFILE FROM SUPABASE
-  useEffect(() => {
-    const loadProfile = async () => {
-      try {
-        const {
-          data: { user },
-          error: userError,
-        } = await supabase.auth.getUser();
+  const getUserId = async () => {
+    const { data } = await supabase.auth.getSession();
+    return data?.session?.user?.id || null;
+  };
 
-        if (userError || !user) {
-          console.log("User not found:", userError?.message);
-          return;
-        }
+  // LOAD PROFILE FROM LOCAL STORAGE.
+  const loadProfile = useCallback(async () => {
+    try {
+      const userId = await getUserId();
+      const localData = await getLocalData(userId);
+      const data = localData.profile;
 
-        const { data, error } = await supabase
-          .from("profiles")
-          .select("*")
-          .eq("user_id", user.id)
-          .maybeSingle();
-
-        if (error) throw error;
-
-        if (data) {
-          setGender(data.gender || "");
-          setAge(String(data.age || ""));
-          setHeight(String(data.height || ""));
-          setWeight(String(data.weight || ""));
-
-          setActivityLevel(data.activity_level || "");
-          setFitnessGoal(data.fitness_goal || "");
-          setWeightProgress(data.weight_progress || "");
-        }
-      } catch (error) {
-        console.log("Profile loading error:", error.message);
-        Alert.alert("Error", "Unable to load your saved profile.");
+      if (data) {
+        setGender(data.gender || "");
+        setAge(String(data.age || ""));
+        setHeight(String(data.height || ""));
+        setWeight(String(data.weight || ""));
+        setActivityLevel(data.activity_level || "");
+        setFitnessGoal(data.fitness_goal || "");
+        setWeightProgress(data.weight_progress || "");
       }
-    };
 
-    loadProfile();
+      // Account users can sync with Supabase.
+      if (userId) {
+        await syncUserData(userId);
+
+        const updatedData = await getLocalData(userId);
+        const updatedProfile = updatedData.profile;
+
+        if (updatedProfile) {
+          setGender(updatedProfile.gender || "");
+          setAge(String(updatedProfile.age || ""));
+          setHeight(String(updatedProfile.height || ""));
+          setWeight(String(updatedProfile.weight || ""));
+          setActivityLevel(updatedProfile.activity_level || "");
+          setFitnessGoal(updatedProfile.fitness_goal || "");
+          setWeightProgress(updatedProfile.weight_progress || "");
+        }
+      }
+    } catch (error) {
+      console.log("Profile loading error:", error.message);
+    }
   }, []);
 
-  // SAVE PROFILE TO SUPABASE
+  useFocusEffect(
+    useCallback(() => {
+      loadProfile();
+    }, [loadProfile]),
+  );
+
+  // SAVE PROFILE LOCALLY AND QUEUE CLOUD UPDATE.
   const saveProfile = async () => {
     if (
       !gender ||
@@ -105,7 +113,7 @@ export default function Profile() {
       return;
     }
 
-    // Calculate BMR
+    // CALCULATE BMR.
     let bmr;
 
     if (gender === "Male") {
@@ -114,7 +122,7 @@ export default function Profile() {
       bmr = 10 * userWeight + 6.25 * userHeight - 5 * userAge - 161;
     }
 
-    // Activity multiplier
+    // ACTIVITY MULTIPLIER.
     let activityMultiplier = 1.2;
 
     if (activityLevel === "Lightly Active") activityMultiplier = 1.375;
@@ -122,10 +130,9 @@ export default function Profile() {
     if (activityLevel === "Very Active") activityMultiplier = 1.725;
     if (activityLevel === "Extra Active") activityMultiplier = 1.9;
 
-    // Calculate TDEE
     const tdee = bmr * activityMultiplier;
 
-    // Calorie adjustment based on goal and pace
+    // CALORIE ADJUSTMENT.
     let adjustment = 0;
 
     if (weightProgress === "Slow") adjustment = 200;
@@ -151,19 +158,11 @@ export default function Profile() {
     }
 
     try {
-      const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser();
+      const userId = await getUserId();
 
-      if (userError || !user) {
-        Alert.alert("Error", "Please log in again.");
-        return;
-      }
-
-      const { error } = await supabase.from("profiles").upsert({
-        user_id: user.id,
-        gender: gender,
+      const profileData = {
+        user_id: userId,
+        gender,
         age: userAge,
         height: userHeight,
         weight: userWeight,
@@ -173,9 +172,28 @@ export default function Profile() {
         bmr: Math.round(bmr),
         tdee: Math.round(tdee),
         calorie_goal: Math.round(calorieGoal),
+        updated_at: new Date().toISOString(),
+      };
+
+      // SAVE TO PHONE FIRST.
+      await saveLocalData(userId, {
+        profile: profileData,
       });
 
-      if (error) throw error;
+      // QUEUE FOR SUPABASE IF THIS IS AN ACCOUNT.
+      if (userId) {
+        await queueChange(userId, {
+          table: "profiles",
+          action: "upsert",
+          data: profileData,
+        });
+
+        syncUserData(userId).then((result) => {
+          if (!result.success) {
+            console.log("Profile sync pending:", result.reason);
+          }
+        });
+      }
 
       Alert.alert("Success", "Your profile has been saved!");
 
@@ -447,7 +465,6 @@ export default function Profile() {
   );
 }
 
-// STYLES
 const styles = StyleSheet.create({
   container: {
     flex: 1,

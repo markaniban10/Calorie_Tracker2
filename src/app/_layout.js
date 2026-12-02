@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { Stack, useRouter, useSegments } from "expo-router";
 import { View, ActivityIndicator, StyleSheet } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "../lib/supabase";
+
+export const GUEST_MODE_KEY = "@calorie_tracker_guest_mode";
 
 export default function RootLayout() {
   const [session, setSession] = useState(null);
@@ -11,20 +14,30 @@ export default function RootLayout() {
   const segments = useSegments();
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data, error }) => {
-      if (error) {
-        console.log("Session error:", error.message);
-      }
+    const initialize = async () => {
+      try {
+        const { data, error } = await supabase.auth.getSession();
 
-      setSession(data?.session ?? null);
-      setLoading(false);
-    });
+        if (error) throw error;
+
+        setSession(data?.session ?? null);
+      } catch (error) {
+        console.log("Startup error:", error.message);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    initialize();
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session);
-      setLoading(false);
+    } = supabase.auth.onAuthStateChange((_event, newSession) => {
+      setSession(newSession);
+
+      if (newSession) {
+        AsyncStorage.removeItem(GUEST_MODE_KEY).catch(console.log);
+      }
     });
 
     return () => subscription.unsubscribe();
@@ -33,16 +46,39 @@ export default function RootLayout() {
   useEffect(() => {
     if (loading) return;
 
-    const currentScreen = segments[0];
-    const isAuthScreen =
-      currentScreen === "login" || currentScreen === "register";
+    let active = true;
 
-    if (!session && !isAuthScreen) {
-      router.replace("/login");
-    } else if (session && isAuthScreen) {
-      router.replace("/(tabs)");
-    }
-  }, [session, loading, segments]);
+    const checkAccess = async () => {
+      try {
+        const savedGuestMode = await AsyncStorage.getItem(GUEST_MODE_KEY);
+
+        if (!active) return;
+
+        const guestMode = savedGuestMode === "true";
+        const currentScreen = segments[0];
+
+        const isAuthScreen =
+          currentScreen === "login" || currentScreen === "register";
+
+        if (!session && !guestMode && !isAuthScreen) {
+          router.replace("/login");
+        } else if (session && isAuthScreen) {
+          router.replace("/(tabs)");
+        }
+      } catch (error) {
+        console.log("Access error:", error.message);
+        if (active && !session) {
+          router.replace("/login");
+        }
+      }
+    };
+
+    checkAccess();
+
+    return () => {
+      active = false;
+    };
+  }, [session, loading, segments, router]);
 
   if (loading) {
     return (

@@ -1,25 +1,60 @@
+import { useEffect, useState } from "react";
 import { View, Text, StyleSheet, Pressable, Alert } from "react-native";
 import { useRouter } from "expo-router";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "../../lib/supabase";
+import { GUEST_MODE_KEY } from "../_layout";
 
 export default function Settings() {
   const router = useRouter();
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
+
+  useEffect(() => {
+    const checkSession = async () => {
+      const { data } = await supabase.auth.getSession();
+      setIsLoggedIn(!!data?.session);
+    };
+
+    checkSession();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setIsLoggedIn(!!session);
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  const openAuthScreen = async (screen) => {
+    try {
+      // Temporarily leave guest mode to access authentication.
+      await AsyncStorage.removeItem(GUEST_MODE_KEY);
+      router.push(screen);
+    } catch (error) {
+      Alert.alert("Error", "Unable to open the account screen.");
+    }
+  };
 
   const logout = () => {
-    Alert.alert("Logout", "Are you sure you want to log out?", [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Logout",
-        style: "destructive",
-        onPress: async () => {
-          const { error } = await supabase.auth.signOut();
+    Alert.alert(
+      "Logout",
+      "Are you sure you want to log out? Your locally saved data will remain on this device.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Logout",
+          style: "destructive",
+          onPress: async () => {
+            const { error } = await supabase.auth.signOut();
 
-          if (error) {
-            Alert.alert("Logout Failed", error.message);
-          }
+            if (error) {
+              Alert.alert("Logout Failed", error.message);
+            }
+          },
         },
-      },
-    ]);
+      ],
+    );
   };
 
   return (
@@ -34,10 +69,12 @@ export default function Settings() {
           <View style={styles.iconBox}>
             <Text style={styles.icon}>📋</Text>
           </View>
+
           <View style={styles.buttonContent}>
             <Text style={styles.buttonTitle}>Set up profile</Text>
             <Text style={styles.description}>Update your personal details</Text>
           </View>
+
           <Text style={styles.arrow}>›</Text>
         </Pressable>
 
@@ -48,10 +85,12 @@ export default function Settings() {
           <View style={styles.iconBox}>
             <Text style={styles.icon}>✉️</Text>
           </View>
+
           <View style={styles.buttonContent}>
             <Text style={styles.buttonTitle}>Contacts</Text>
             <Text style={styles.description}>Get in touch with us</Text>
           </View>
+
           <Text style={styles.arrow}>›</Text>
         </Pressable>
 
@@ -62,25 +101,69 @@ export default function Settings() {
           <View style={styles.iconBox}>
             <Text style={styles.icon}>ℹ️</Text>
           </View>
+
           <View style={styles.buttonContent}>
             <Text style={styles.buttonTitle}>About</Text>
             <Text style={styles.description}>Learn more about the app</Text>
           </View>
+
           <Text style={styles.arrow}>›</Text>
         </Pressable>
 
         <Text style={styles.sectionTitle}>ACCOUNT</Text>
 
-        <Pressable style={styles.button} onPress={logout}>
-          <View style={styles.iconBox}>
-            <Text style={styles.icon}>🚪</Text>
-          </View>
-          <View style={styles.buttonContent}>
-            <Text style={styles.logoutTitle}>Logout</Text>
-            <Text style={styles.description}>Sign out of your account</Text>
-          </View>
-          <Text style={styles.arrow}>›</Text>
-        </Pressable>
+        {isLoggedIn ? (
+          <Pressable style={styles.button} onPress={logout}>
+            <View style={styles.iconBox}>
+              <Text style={styles.icon}>🚪</Text>
+            </View>
+
+            <View style={styles.buttonContent}>
+              <Text style={styles.logoutTitle}>Logout</Text>
+              <Text style={styles.description}>Sign out of your account</Text>
+            </View>
+
+            <Text style={styles.arrow}>›</Text>
+          </Pressable>
+        ) : (
+          <>
+            <Pressable
+              style={styles.button}
+              onPress={() => openAuthScreen("/register")}
+            >
+              <View style={styles.iconBox}>
+                <Text style={styles.icon}>👤</Text>
+              </View>
+
+              <View style={styles.buttonContent}>
+                <Text style={styles.buttonTitle}>Create an Account</Text>
+                <Text style={styles.description}>
+                  Register and back up your data
+                </Text>
+              </View>
+
+              <Text style={styles.arrow}>›</Text>
+            </Pressable>
+
+            <Pressable
+              style={styles.button}
+              onPress={() => openAuthScreen("/login")}
+            >
+              <View style={styles.iconBox}>
+                <Text style={styles.icon}>🔑</Text>
+              </View>
+
+              <View style={styles.buttonContent}>
+                <Text style={styles.buttonTitle}>Login</Text>
+                <Text style={styles.description}>
+                  Sign in to an existing account
+                </Text>
+              </View>
+
+              <Text style={styles.arrow}>›</Text>
+            </Pressable>
+          </>
+        )}
       </View>
 
       <Text style={styles.footer}>CALORIE TRACKER</Text>
